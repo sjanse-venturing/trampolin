@@ -23,6 +23,7 @@ try {
     Import-Module (Join-Path $here 'Core\Trampolin.Sync.psm1') -Force
     Import-Module (Join-Path $here 'Core\Trampolin.Steam.psm1') -Force
     Import-Module (Join-Path $here 'Core\Trampolin.Update.psm1') -Force
+    Import-Module (Join-Path $here 'Core\Trampolin.Download.psm1') -Force
     . (Join-Path $here 'UI\Theme.ps1')
     . (Join-Path $here 'UI\Dialogs.ps1')
     . (Join-Path $here 'UI\Sync.ps1')

@@ -22,8 +22,8 @@ Juegos incluidos (necesitás sus discos en formato `.iso`):
 ## 1. Qué necesitás
 
 - Windows 10 u 11 de 64 bits, **o** un Steam Deck (ver la sección 5 para el Steam Deck).
-- Los discos de los juegos como archivos `.iso` (o el archivo `trampolin_anaya.zip` que los contiene).
-- Espacio libre: unos **2,5 GB** para los 8 juegos copiados a la computadora (o unos 100 MB si elegís usar los `.iso` desde donde están).
+- **Conexión a Internet** para que el asistente descargue los discos de los juegos desde [Internet Archive](https://archive.org/details/trampolin_anaya) (hasta 2,4 GB, solo los juegos que elijas). Si ya tenés los discos como archivos `.iso` (o el archivo `trampolin_anaya.zip` que los contiene), podés usarlos sin descargar nada.
+- Espacio libre: unos **2,5 GB** para los 8 juegos copiados a la computadora, más lugar para el disco más grande (0,5 GB) mientras se descarga. Si usás tus propios `.iso` desde donde están, alcanza con unos 100 MB.
 - **No** hace falta ser administrador ni instalar nada más.
 
 ## 2. Instalar
@@ -32,11 +32,11 @@ Juegos incluidos (necesitás sus discos en formato `.iso`):
 2. Hacé **doble clic en `Trampolin.cmd`**.
 3. Seguí el asistente:
    1. **Bienvenida**: revisa que la computadora sea compatible. Si todo está en verde, presioná *Siguiente*.
-   2. **¿Dónde están los discos?**: elegí la carpeta con los `.iso` y presioná *Buscar*. Si solo tenés el `.zip`, usá *Extraer el ZIP…*.
-   3. **Elegí los juegos**: marcá los que quieras (por defecto, todos los que se encontraron).
+   2. **¿De dónde sacamos los discos?**: dejá marcado **Descargarlos de Internet Archive** (recomendado). Si ya tenés los discos, elegí **Ya los tengo en esta computadora**, indicá la carpeta con los `.iso` y presioná *Buscar*; si solo tenés el `.zip`, usá *Extraer el ZIP…*.
+   3. **Elegí los juegos**: de entrada no hay ninguno marcado; marcá los que quieras (o presioná *Todos*). Si descargás, solo se bajan los discos de los juegos marcados.
    4. **¿Dónde instalar?**: dejá la carpeta sugerida o elegí otra con una **ruta corta y sin caracteres especiales** (por ejemplo, `C:\Trampolin`). Elegí también si querés **copiar los juegos completos** (recomendado: después no necesitás los `.iso`) o **usar los `.iso`** desde donde están.
    5. **Pantalla**: *Ajustar a la pantalla* (recomendado), *Doble de tamaño* o *Tamaño original*. Si tenés Steam, podés marcar **Agregar también a Steam** (ver la sección 3).
-   6. **Resumen** → *Instalar*. Podés cancelar en cualquier momento: se deshace solo el juego que se estaba copiando.
+   6. **Resumen** → *Instalar*. Cada disco se descarga, se verifica (que sea idéntico al original) y se instala; mientras tanto se ve la velocidad y cuánto falta para ese disco y para todos. Si la conexión se corta, la descarga sigue desde donde quedó. Según tu conexión puede tardar bastante (con 2 Mbit/s, más o menos 1 hora por GB). Podés cancelar en cualquier momento: se deshace solo el juego que se estaba descargando o copiando.
 4. Al terminar, presioná **Abrir la biblioteca**.
 
 ## 3. Jugar
@@ -61,7 +61,7 @@ Si usás Steam en la PC, podés agregar la biblioteca y los juegos como juegos �
 
 En la biblioteca, el botón **···** de cada juego ofrece:
 
-- **Reparar**: vuelve a copiar los archivos del juego sin tocar las partidas guardadas.
+- **Reparar**: vuelve a copiar los archivos del juego sin tocar las partidas guardadas. Si el disco ya no está (por ejemplo, porque se descargó y se borró al instalar), ofrece descargarlo de nuevo o buscarlo en la computadora.
 - **Copia de seguridad de las partidas**: guarda un `.zip` en *Documentos\Trampolín - partidas*.
 - **Importar partidas…**: trae partidas desde un `.zip` (ver la sección 7).
 - **Abrir la carpeta del juego**.
@@ -84,12 +84,12 @@ Hace falta Internet solo para buscar y descargar la actualización; sin conexió
 
 - Un Steam Deck (o una computadora con Linux y Steam).
 - **Proton 10.0**, que se instala desde Steam: *Biblioteca* → *Herramientas* (o buscá «Proton 10.0») → *Instalar*. Con versiones más nuevas algunos juegos pueden quedar con la pantalla en negro.
-- Los discos `.iso` (o `trampolin_anaya.zip`) y unos **2,6 GB** libres: en el Steam Deck los juegos siempre se copian completos.
+- Internet para descargar los discos (o tus propios `.iso` / `trampolin_anaya.zip`) y unos **3,1 GB** libres: en el Steam Deck los juegos siempre se copian completos, y mientras se descarga cada disco hace falta lugar para él.
 
 ### Instalar (en el Modo Escritorio)
 
 1. Pasá al **Modo Escritorio**: botón *Steam* → *Apagar* → *Cambiar al escritorio*.
-2. Copiá los `.iso` al Steam Deck (por ejemplo, en *Descargas*) con un pendrive, una tarjeta SD o por la red.
+2. Si vas a usar tus propios `.iso`, copialos al Steam Deck (por ejemplo, en *Descargas*) con un pendrive, una tarjeta SD o por la red. Si no, no hace falta: el asistente los descarga.
 3. Descomprimí `TrampolinRuntime-x.y.z.zip` (clic derecho → *Extraer* → *Extraer aquí*).
 4. Entrá en la carpeta y abrí **`trampolin.sh`** (doble clic → *Ejecutar*). Si en vez de abrirse se muestra el texto del archivo: clic derecho → *Propiedades* → *Permisos* → marcá *Es ejecutable*, o abrí *Konsole* en esa carpeta y escribí `sh trampolin.sh`.
 5. Seguí el asistente, igual que en Windows. La carpeta sugerida es `/home/deck/Trampolin`; si usás una tarjeta SD, tiene que estar formateada por el Steam Deck.

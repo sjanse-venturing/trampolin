@@ -91,7 +91,7 @@ def write_json(path, value):
 
 def get_config():
     cfg = read_json(CONFIG_FILE) or {}
-    defaults = {'installRoot': None, 'isoFolder': None, 'dataMode': 'copy', 'scale': 0, 'proton': None,
+    defaults = {'installRoot': None, 'isoFolder': None, 'isoSource': 'download', 'dataMode': 'copy', 'scale': 0, 'proton': None,
                 'steamShortcuts': True, 'menuShortcuts': True,
                 'sync': {'mode': 'off', 'folder': None, 'deviceId': None, 'deviceName': None}}
     for k, v in defaults.items():
@@ -264,9 +264,13 @@ def expand_zip_isos(zip_path, destination, on_progress=None, cancel=None):
 # Carpeta de instalación
 # ---------------------------------------------------------------------------
 
-def required_bytes(game_ids):
-    """Espacio necesario aproximado (en Linux siempre se copia el disco completo)."""
-    return sum(15 * (1 << 20) + game(i)['iso']['size'] for i in game_ids) + 300 * (1 << 20)   # + prefijo de Proton
+def required_bytes(game_ids, download=False):
+    """Espacio necesario aproximado (en Linux siempre se copia el disco completo). Con download, cada disco
+    se descarga a la carpeta de instalación y se borra al terminar su juego: hace falta lugar para el más grande."""
+    total = sum(15 * (1 << 20) + game(i)['iso']['size'] for i in game_ids) + 300 * (1 << 20)   # + prefijo de Proton
+    if download and game_ids:
+        total += max(game(i)['iso']['size'] for i in game_ids)
+    return total
 
 
 def test_install_root(path, required=0):

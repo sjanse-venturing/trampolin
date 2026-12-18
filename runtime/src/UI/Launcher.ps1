@@ -188,16 +188,31 @@ function Show-TrLauncher {
     $repairGame = {
         param([string]$Id)
         $entry = (Get-TrManifest -Root $root).games[$Id]
-        if (-not (Test-Path -LiteralPath $entry.isoPath)) {
-            Show-TrInfo -Title 'Necesitamos el disco' -Message "Para reparar «$((Get-TrGame $Id).name)» necesitamos su archivo .iso. Indicanos dónde está." -Owner $form
-            if (-not (& $locateIso $Id)) { return }
-            $entry = (Get-TrManifest -Root $root).games[$Id]
+        $download = $false
+        if (-not ($entry.isoPath -and (Test-Path -LiteralPath $entry.isoPath))) {
+            $name = (Get-TrGame $Id).name
+            $download = Show-TrConfirm -Title 'Necesitamos el disco' -Message "Para reparar «$name» necesitamos su disco (.iso). Podemos descargarlo de Internet Archive ($(Format-TrSize ([long](Get-TrGame $Id).iso.size))) o podés indicarnos dónde lo tenés." -Yes 'Descargarlo' -No 'Buscar el archivo…' -Owner $form
+            if (-not $download) {
+                if (-not (& $locateIso $Id)) { return }
+                $entry = (Get-TrManifest -Root $root).games[$Id]
+            }
         }
-        $sync = Invoke-TrWithProgress -Title "Reparando «$((Get-TrGame $Id).name)»…" -Owner $form -Arguments @{ id = $Id; iso = $entry.isoPath; root = $root; mode = $entry.dataMode } -Script {
+        $sync = Invoke-TrWithProgress -Title "Reparando «$((Get-TrGame $Id).name)»…" -Owner $form -Cancellable:$download -Arguments @{ id = $Id; iso = $entry.isoPath; root = $root; mode = $entry.dataMode; download = $download } -Script {
             param($sync, $a)
-            Install-TrGame -Id $a.id -IsoPath $a.iso -Root $a.root -DataMode $a.mode -Repair -Cancel $sync -OnProgress { param($p, $m) $sync.Percent = $p; $sync.Message = $m }
+            $iso = $a.iso
+            try {
+                if ($a.download) {
+                    $iso = Save-TrIsoDownload -Id $a.id -Folder (Get-TrDownloadFolder $a.root) -Cancel $sync -OnProgress { param($p, $m) $sync.Percent = [int]($p / 2); $sync.Message = $m }
+                }
+                Install-TrGame -Id $a.id -IsoPath $iso -Root $a.root -DataMode $a.mode -Repair -Cancel $sync -OnProgress {
+                    param($p, $m) $sync.Percent = $(if ($a.download) { 50 + [int]($p / 2) } else { $p }); $sync.Message = $m
+                }
+            } finally {
+                if ($a.download -and $a.mode -eq 'copy' -and $iso) { Remove-TrDownloadedIso -Root $a.root -Path $iso }
+            }
         }
-        if ($sync.Error) { [void](Show-TrError $sync.Error $form) } else { Show-TrInfo -Title 'Reparación terminada' -Message 'El juego se reparó correctamente. Tus partidas no se modificaron.' -Owner $form }
+        if ($sync.Cancel) { Show-TrInfo -Title 'Reparación cancelada' -Message 'Se canceló la reparación. Si el juego no abre, usá «Reparar» de nuevo.' -Owner $form }
+        elseif ($sync.Error) { [void](Show-TrError $sync.Error $form) } else { Show-TrInfo -Title 'Reparación terminada' -Message 'El juego se reparó correctamente. Tus partidas no se modificaron.' -Owner $form }
         & $refresh
     }
 

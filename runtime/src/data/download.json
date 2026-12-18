@@ -1,0 +1,9 @@
+{
+  "source": "Internet Archive",
+  "page": "https://archive.org/details/trampolin_anaya",
+  "baseUrl": "https://archive.org/download/trampolin_anaya/",
+  "folder": "discos",
+  "timeoutSeconds": 30,
+  "retries": 5,
+  "notes": "Descarga de los discos desde Internet Archive (los mismos 8 .iso de games.json: mismo nombre, tamaño y SHA-1). Se reanuda con Range si se corta. La variable TRAMPOLIN_DOWNLOAD_URL reemplaza baseUrl (para pruebas)."
+}

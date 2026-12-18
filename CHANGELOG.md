@@ -4,6 +4,14 @@ Cada versión publicada tiene acá su sección `## [versión] - fecha`. Ese text
 en el aviso de actualización y en la página de la versión en GitHub, así que conviene escribirlo para
 ellos: qué cambia al jugar, no cómo está hecho. Ver «Publicar una versión» en RUNTIME.md (§18).
 
+## [1.4.0] - 2026-12-18
+
+### Novedades
+
+- Ya no hace falta conseguir los discos: el instalador los descarga de Internet Archive (opción recomendada, marcada de entrada). Solo baja los juegos que elijas, verifica que cada disco llegue idéntico al original y, si la conexión se corta, sigue desde donde quedó. Mientras descarga muestra la velocidad y cuánto falta. Si ya tenés los `.iso` o el `.zip`, podés seguir usándolos con «Ya los tengo en esta computadora».
+- Al instalar, la lista de juegos empieza sin ninguno marcado: elegís los que quieras (o «Todos»).
+- «Reparar» ofrece descargar de nuevo el disco del juego si ya no está en la computadora.
+
 ## [1.3.2] - 2026-11-08
 
 ### Correcciones

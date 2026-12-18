@@ -120,6 +120,7 @@ function Start-TrBackground {
             Import-Module (Join-Path $core 'Trampolin.Sync.psm1')
             Import-Module (Join-Path $core 'Trampolin.Steam.psm1')
             Import-Module (Join-Path $core 'Trampolin.Update.psm1')
+            Import-Module (Join-Path $core 'Trampolin.Download.psm1')
             Import-TrStrings $strings
             if ($logFile) { Initialize-TrLog (Split-Path -Parent $logFile) }
             $sync.Result = & ([scriptblock]::Create($body)) $sync $arguments
@@ -140,8 +141,8 @@ function Stop-TrBackground {
 
 function Invoke-TrWithProgress {
     <# Ventanita modal de progreso para tareas cortas (reparar, copia de seguridad...). Devuelve $Sync. #>
-    param([string]$Title, [scriptblock]$Script, $Arguments, $Owner = $null, [switch]$Marquee)
-    $f = New-TrForm -Title 'Trampolín' -Width 460 -Height 140
+    param([string]$Title, [scriptblock]$Script, $Arguments, $Owner = $null, [switch]$Marquee, [switch]$Cancellable)
+    $f = New-TrForm -Title 'Trampolín' -Width 460 -Height $(if ($Cancellable) { 190 } else { 140 })
     $f.ControlBox = $false
     $l = New-TrLabel -Text $Title -X 20 -Y 18 -Width 420
     $bar = New-Object System.Windows.Forms.ProgressBar
@@ -150,6 +151,11 @@ function Invoke-TrWithProgress {
     $sub = New-TrLabel -Text '' -X 20 -Y 84 -Width 420 -Font $global:TrTheme.FontSmall -Color $global:TrTheme.Muted
     $f.Controls.AddRange(@($l, $bar, $sub))
     $sync = Start-TrBackground -Script $Script -Arguments $Arguments
+    if ($Cancellable) {
+        $bc = New-TrButton -Text 'Cancelar' -Width 120; $bc.Location = New-Object System.Drawing.Point(320, 112)
+        $bc.Add_Click({ $sync.Cancel = $true; $bc.Enabled = $false; $sub.Text = 'Cancelando…' }.GetNewClosure())
+        $f.Controls.Add($bc)
+    }
     $timer = New-Object System.Windows.Forms.Timer; $timer.Interval = 150
     $timer.Add_Tick({
         if (-not $Marquee) { $bar.Value = [Math]::Max(0, [Math]::Min(100, [int]$sync.Percent)) }; $sub.Text = $sync.Message

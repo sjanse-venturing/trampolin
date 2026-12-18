@@ -10,6 +10,7 @@ function Show-TrWizard {
     $catalog = @(Get-TrCatalog)
     $state = @{
         page = 0; found = @(); zips = @(); sync = $null; results = @(); installed = $false; cancelled = $false
+        source = $(if ($Config.isoSource -eq 'local') { 'local' } else { 'download' })
         isoFolder = $(if ($Config.isoFolder) { $Config.isoFolder } else { Get-TrDefaultIsoFolder })
         root = $(if ($Config.installRoot) { $Config.installRoot } else { Get-TrDefaultInstallRoot })
         mode = $Config.dataMode; scale = [int]$Config.scale; desktop = [bool]$Config.desktopShortcuts
@@ -47,23 +48,31 @@ function Show-TrWizard {
     $p0.Controls.Add($lvReq)
     $lblReq = New-TrLabel -Text '' -X 24 -Y 280 -Width 728 -Height 60
     $p0.Controls.Add($lblReq)
-    $p0.Controls.Add((New-TrLabel -Text 'Vas a necesitar los archivos de los discos (.iso) o el archivo trampolin_anaya.zip.' -X 24 -Y 350 -Width 728 -Color $global:TrTheme.Muted))
+    $p0.Controls.Add((New-TrLabel -Text 'No hace falta tener los discos: el asistente los descarga de Internet Archive (necesitás conexión a Internet). Si ya tenés los archivos .iso o trampolin_anaya.zip, también podés usarlos.' -X 24 -Y 350 -Width 728 -Height 44 -Color $global:TrTheme.Muted))
 
-    # ---- Página 1: ubicación de las ISOs ----------------------------------
+    # ---- Página 1: de dónde salen los discos ---------------------------------
+    # Plan A: descargarlos de Internet Archive. Plan B: buscarlos en una carpeta (.iso o el .zip).
+    $allIsoBytes = [long](($catalog | ForEach-Object { [long]$_.iso.size } | Measure-Object -Sum).Sum)
     $p1 = New-Page
-    $p1.Controls.Add((New-TrLabel -Text '¿Dónde están los discos de los juegos?' -X 24 -Y 12 -Font $global:TrTheme.FontBig))
-    $p1.Controls.Add((New-TrLabel -Text 'Elegí la carpeta que contiene los archivos .iso (o el .zip con todos los discos).' -X 24 -Y 44 -Width 728))
+    $p1.Controls.Add((New-TrLabel -Text '¿De dónde sacamos los discos de los juegos?' -X 24 -Y 12 -Font $global:TrTheme.FontBig))
+    $rbDownload = New-Object System.Windows.Forms.RadioButton
+    $rbDownload.Text = 'Descargarlos de Internet Archive (recomendado)'; $rbDownload.Font = $global:TrTheme.FontBold
+    $rbDownload.Location = New-Object System.Drawing.Point(24, 48); $rbDownload.Width = 728
+    $lblDownload = New-TrLabel -Text ("Descargamos solo los discos de los juegos que elijas (hasta {0} en total) desde archive.org/details/trampolin_anaya y verificamos que lleguen completos. Necesitás conexión a Internet." -f (Format-TrSize $allIsoBytes)) -X 44 -Y 76 -Width 708 -Height 40 -Color $global:TrTheme.Muted
+    $rbLocal = New-Object System.Windows.Forms.RadioButton
+    $rbLocal.Text = 'Ya los tengo en esta computadora (archivos .iso o trampolin_anaya.zip)'; $rbLocal.Font = $global:TrTheme.FontBold
+    $rbLocal.Location = New-Object System.Drawing.Point(24, 122); $rbLocal.Width = 728
     $txtIso = New-Object System.Windows.Forms.TextBox
-    $txtIso.Location = New-Object System.Drawing.Point(24, 76); $txtIso.Width = 470
-    $btnIsoBrowse = New-TrButton -Text 'Examinar…' -Width 110; $btnIsoBrowse.Location = New-Object System.Drawing.Point(502, 72)
-    $btnIsoScan = New-TrButton -Text 'Buscar' -Width 130; $btnIsoScan.Location = New-Object System.Drawing.Point(620, 72)
+    $txtIso.Location = New-Object System.Drawing.Point(44, 156); $txtIso.Width = 450
+    $btnIsoBrowse = New-TrButton -Text 'Examinar…' -Width 110; $btnIsoBrowse.Location = New-Object System.Drawing.Point(502, 152)
+    $btnIsoScan = New-TrButton -Text 'Buscar' -Width 130; $btnIsoScan.Location = New-Object System.Drawing.Point(620, 152)
     $lvIso = New-Object System.Windows.Forms.ListView
     $lvIso.View = 'Details'; $lvIso.FullRowSelect = $true
-    $lvIso.Location = New-Object System.Drawing.Point(24, 116); $lvIso.Size = New-Object System.Drawing.Size(728, 230)
-    [void]$lvIso.Columns.Add('Juego', 260); [void]$lvIso.Columns.Add('Estado', 120); [void]$lvIso.Columns.Add('Archivo', 340)
-    $lblIso = New-TrLabel -Text '' -X 24 -Y 352 -Width 560 -Height 44
+    $lvIso.Location = New-Object System.Drawing.Point(44, 192); $lvIso.Size = New-Object System.Drawing.Size(708, 154)
+    [void]$lvIso.Columns.Add('Juego', 250); [void]$lvIso.Columns.Add('Estado', 120); [void]$lvIso.Columns.Add('Archivo', 330)
+    $lblIso = New-TrLabel -Text '' -X 44 -Y 352 -Width 540 -Height 44
     $btnZip = New-TrButton -Text 'Extraer el ZIP…' -Width 160; $btnZip.Location = New-Object System.Drawing.Point(592, 356); $btnZip.Visible = $false
-    $p1.Controls.AddRange(@($txtIso, $btnIsoBrowse, $btnIsoScan, $lvIso, $lblIso, $btnZip))
+    $p1.Controls.AddRange(@($rbDownload, $lblDownload, $rbLocal, $txtIso, $btnIsoBrowse, $btnIsoScan, $lvIso, $lblIso, $btnZip))
 
     # ---- Página 2: elegir juegos --------------------------------------------
     $p2 = New-Page
@@ -155,7 +164,7 @@ function Show-TrWizard {
     $refreshSpace = {
         $ids = @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })
         $mode = $(if ($rbCopy.Checked) { 'copy' } else { 'iso' })
-        $need = Get-TrRequiredBytes -GameIds $ids -DataMode $mode
+        $need = Get-TrRequiredBytes -GameIds $ids -DataMode $mode -Download:($state.source -eq 'download')
         $free = $null
         try { $free = (New-Object IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($txtRoot.Text)))).AvailableFreeSpace } catch { }
         $lblSpace.Text = 'Espacio necesario: ' + (Format-TrSize $need) + $(if ($null -ne $free) { '   —   Libre: ' + (Format-TrSize $free) } else { '' })
@@ -193,17 +202,31 @@ function Show-TrWizard {
         } finally { $form.Cursor = 'Default' }
     }
 
+    $applySource = {
+        $local = $rbLocal.Checked
+        $state.source = $(if ($local) { 'local' } else { 'download' })
+        foreach ($c in @($txtIso, $btnIsoBrowse, $btnIsoScan, $lvIso, $btnZip)) { $c.Enabled = $local }
+        $lblIso.Visible = $local
+        if ($local -and $lvIso.Items.Count -eq 0 -and $txtIso.Text) { & $scanIsos }
+    }
+
     $fillGames = {
+        # Nada marcado de entrada: cada familia elige sus juegos. Al volver a esta página se conserva lo elegido.
+        $first = ($lvGames.Items.Count -eq 0)
+        $prev = @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })
         $lvGames.Items.Clear()
+        $dl = ($state.source -eq 'download')
         foreach ($g in $catalog) {
-            $iso = $state.found | Where-Object { $_.GameId -eq $g.id -and $_.Status -eq 'ok' } | Select-Object -First 1
+            $iso = $null
+            if (-not $dl) { $iso = $state.found | Where-Object { $_.GameId -eq $g.id -and $_.Status -eq 'ok' } | Select-Object -First 1 }
             $it = New-Object System.Windows.Forms.ListViewItem($g.name)
             [void]$it.SubItems.Add($g.age)
-            [void]$it.SubItems.Add($(if ($iso) { $iso.Name } else { 'No se encontró el disco' }))
-            $it.Tag = @{ id = $g.id; iso = $(if ($iso) { $iso.Path } else { $null }) }
-            if (-not $iso) { $it.ForeColor = [System.Drawing.Color]::Gray }
+            [void]$it.SubItems.Add($(if ($dl) { 'Se descarga (' + (Format-TrSize ([long]$g.iso.size)) + ')' } elseif ($iso) { $iso.Name } else { 'No se encontró el disco' }))
+            $it.Tag = @{ id = $g.id; iso = $(if ($iso) { $iso.Path } else { $null }); download = $dl }
+            $available = $dl -or [bool]$iso
+            if (-not $available) { $it.ForeColor = [System.Drawing.Color]::Gray }
             [void]$lvGames.Items.Add($it)
-            $it.Checked = [bool]$iso -and ($Preselect.Count -eq 0 -or $Preselect -contains $g.id)
+            $it.Checked = $available -and (($prev -contains $g.id) -or ($first -and $Preselect -contains $g.id))
         }
     }
 
@@ -232,10 +255,25 @@ function Show-TrWizard {
                 $lblReq.ForeColor = $(if ($blocking) { $global:TrTheme.Bad } else { $global:TrTheme.Ok })
                 if (Get-Command Mount-DiskImage -ErrorAction SilentlyContinue) { } else { $state.mode = 'copy' }
             }
-            1 { $btnNext.Enabled = $true; if (-not $txtIso.Text) { $txtIso.Text = $state.isoFolder }; if ($lvIso.Items.Count -eq 0 -and $txtIso.Text) { & $scanIsos } }
-            2 { & $fillGames; $lblGames.Text = 'Los juegos en gris no tienen su disco en la carpeta elegida.' }
+            1 {
+                $btnNext.Enabled = $true
+                if (-not $txtIso.Text) { $txtIso.Text = $state.isoFolder }
+                $rbDownload.Checked = ($state.source -eq 'download'); $rbLocal.Checked = ($state.source -eq 'local')
+                & $applySource
+            }
+            2 {
+                & $fillGames
+                $lblGames.Text = $(if ($state.source -eq 'download') { 'Marcá los que quieras: solo se descargan esos discos.' } else { 'Marcá los que quieras. Los juegos en gris no tienen su disco en la carpeta elegida.' })
+            }
             3 {
                 if (-not $txtRoot.Text) { $txtRoot.Text = $state.root }
+                if ($state.source -eq 'download') {
+                    $rbCopy.Text = 'Copiar los juegos completos a la computadora (recomendado: los discos descargados se borran al terminar)'
+                    $rbIso.Text = 'Guardar los discos descargados (.iso) y jugar desde ellos'
+                } else {
+                    $rbCopy.Text = 'Copiar los juegos completos a la computadora (recomendado: después no necesitás los .iso)'
+                    $rbIso.Text = 'Usar los discos (.iso) desde donde están ahora (ocupa menos espacio)'
+                }
                 $rbCopy.Checked = ($state.mode -ne 'iso'); $rbIso.Checked = ($state.mode -eq 'iso')
                 $rbIso.Enabled = [bool](Get-Command Mount-DiskImage -ErrorAction SilentlyContinue)
                 & $refreshSpace
@@ -247,19 +285,24 @@ function Show-TrWizard {
             }
             5 {
                 $sel = @($lvGames.CheckedItems | ForEach-Object { $_.Text })
-                $mode = $(if ($state.mode -eq 'copy') { 'Copiar los juegos completos a la computadora' } else { 'Usar los .iso desde su ubicación' })
+                $ids = @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id })
+                $dl = ($state.source -eq 'download')
+                $mode = $(if ($state.mode -eq 'copy') { 'Copiar los juegos completos a la computadora' } elseif ($dl) { 'Guardar los discos descargados y jugar desde ellos' } else { 'Usar los .iso desde su ubicación' })
+                $dlBytes = [long](($ids | ForEach-Object { [long](Get-TrGame $_).iso.size } | Measure-Object -Sum).Sum)
+                $discs = $(if ($dl) { "Se descargan de Internet Archive ($(Format-TrSize $dlBytes)). Puede tardar según tu conexión." } else { "Desde «$($state.isoFolder)»" })
                 $scaleText = ($scaleOptions | Where-Object { $_.v -eq $state.scale }).t
                 $txtSummary.Text = (@(
                     "Juegos a instalar ($($sel.Count)):"
                 ) + ($sel | ForEach-Object { "   • $_" }) + @(
                     '',
+                    "Discos:  $discs",
                     "Carpeta de instalación:  $($state.root)",
                     "Modo:  $mode",
                     "Pantalla:  $scaleText",
                     "Accesos directos en el Escritorio:  $(if ($state.desktop) { 'Sí' } else { 'No' })",
                     "Agregar a Steam:  $(if ($state.steam) { 'Sí' } else { 'No' })",
                     '',
-                    "Espacio necesario aproximado:  $(Format-TrSize (Get-TrRequiredBytes -GameIds @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id }) -DataMode $state.mode))"
+                    "Espacio necesario aproximado:  $(Format-TrSize (Get-TrRequiredBytes -GameIds $ids -DataMode $state.mode -Download:$dl))"
                 )) -join "`r`n"
             }
         }
@@ -268,7 +311,8 @@ function Show-TrWizard {
     $validatePage = {
         switch ($state.page) {
             1 {
-                if (-not @($state.found | Where-Object { $_.Status -eq 'ok' }).Count) {
+                & $applySource
+                if ($state.source -eq 'local' -and -not @($state.found | Where-Object { $_.Status -eq 'ok' }).Count) {
                     [void](Show-TrError (Get-TrErrorInfo (New-TrError 'TR-ISO-001' @{ path = $txtIso.Text })) $form); return $false
                 }
             }
@@ -277,7 +321,7 @@ function Show-TrWizard {
             }
             3 {
                 $state.mode = $(if ($rbCopy.Checked) { 'copy' } else { 'iso' })
-                $need = Get-TrRequiredBytes -GameIds @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id }) -DataMode $state.mode
+                $need = Get-TrRequiredBytes -GameIds @($lvGames.CheckedItems | ForEach-Object { $_.Tag.id }) -DataMode $state.mode -Download:($state.source -eq 'download')
                 try { $state.root = Test-TrInstallRoot -Path $txtRoot.Text -RequiredBytes $need; $txtRoot.Text = $state.root }
                 catch { [void](Show-TrError $_ $form); return $false }
             }
@@ -291,13 +335,13 @@ function Show-TrWizard {
     }
 
     $startInstall = {
-        $games = @($lvGames.CheckedItems | ForEach-Object { @{ id = $_.Tag.id; iso = $_.Tag.iso } })
-        $Config.installRoot = $state.root; $Config.isoFolder = $state.isoFolder; $Config.dataMode = $state.mode
+        $games = @($lvGames.CheckedItems | ForEach-Object { @{ id = $_.Tag.id; iso = $_.Tag.iso; download = [bool]$_.Tag.download } })
+        $Config.installRoot = $state.root; $Config.isoFolder = $state.isoFolder; $Config.isoSource = $state.source; $Config.dataMode = $state.mode
         $Config.scale = $state.scale; $Config.desktopShortcuts = $state.desktop
         if ($state.hasSteam) { $Config.steamShortcuts = $state.steam }
         Save-TrConfig $Config
         Initialize-TrLog (Join-Path $state.root 'logs')
-        Write-TrLog Info ("Instalación: {0} juego(s) en {1}, modo {2}" -f $games.Count, $state.root, $state.mode)
+        Write-TrLog Info ("Instalación: {0} juego(s) en {1}, modo {2}, discos: {3}" -f $games.Count, $state.root, $state.mode, $state.source)
         $lstLog.Items.Clear()
         & $showPage 6
         $state.sync = Start-TrBackground -Arguments @{ root = $state.root; mode = $state.mode; games = $games; desktop = $state.desktop } -Script {
@@ -310,10 +354,21 @@ function Show-TrWizard {
                 $name = (Get-TrGame $g.id).name
                 if ($sync.Cancel) { $results += @{ id = $g.id; ok = $false; msg = 'Cancelado' }; continue }
                 [void]$sync.Lines.Add("Instalando $name…")
+                $iso = $g.iso
                 try {
-                    $base = 100 * $i / $n
-                    Install-TrGame -Id $g.id -IsoPath $g.iso -Root $a.root -DataMode $a.mode -Cancel $sync -OnProgress {
-                        param($p, $m) $sync.Percent = [int]($base + $p / $n); $sync.Message = $m
+                    # Con descarga, la mitad de la barra de cada juego es la descarga y la otra mitad la copia.
+                    $base = 100 * $i / $n; $share = $(if ($g.download) { 2 } else { 1 })
+                    if ($g.download) {
+                        [void]$sync.Lines.Add("Descargando el disco de $name de Internet Archive…")
+                        $extra = 0L     # los discos que faltan después de este, para el tiempo total
+                        for ($k = $i + 1; $k -lt $n; $k++) { if ($a.games[$k].download) { $extra += [long](Get-TrGame $a.games[$k].id).iso.size } }
+                        $iso = Save-TrIsoDownload -Id $g.id -Folder (Get-TrDownloadFolder $a.root) -Cancel $sync -ExtraBytes $extra -OnProgress {
+                            param($p, $m) $sync.Percent = [int]($base + $p / (2 * $n)); $sync.Message = $m
+                        }
+                        $base += 50 / $n
+                    }
+                    Install-TrGame -Id $g.id -IsoPath $iso -Root $a.root -DataMode $a.mode -Cancel $sync -OnProgress {
+                        param($p, $m) $sync.Percent = [int]($base + $p / ($share * $n)); $sync.Message = $m
                     }
                     New-TrShortcuts -Id $g.id -Root $a.root -Desktop $a.desktop
                     $results += @{ id = $g.id; ok = $true; msg = 'Instalado correctamente' }
@@ -324,6 +379,9 @@ function Show-TrWizard {
                     $info = Get-TrErrorInfo $_
                     $results += @{ id = $g.id; ok = $false; msg = $info.Message; info = $info }
                     [void]$sync.Lines.Add("✗ ${name}: $($info.Message)")
+                } finally {
+                    # En modo copia el disco descargado ya no hace falta (Reparar lo vuelve a descargar).
+                    if ($g.download -and $a.mode -eq 'copy' -and $iso) { Remove-TrDownloadedIso -Root $a.root -Path $iso }
                 }
                 $i++
             }
@@ -389,9 +447,10 @@ function Show-TrWizard {
     $lvGames.Add_ItemCheck({
         param($sender, $e)
         $it = $lvGames.Items[$e.Index]
-        if ($e.NewValue -eq 'Checked' -and -not $it.Tag.iso) { $e.NewValue = 'Unchecked' }
+        if ($e.NewValue -eq 'Checked' -and -not $it.Tag.iso -and -not $it.Tag.download) { $e.NewValue = 'Unchecked' }
     })
-    $btnAll.Add_Click({ foreach ($it in $lvGames.Items) { if ($it.Tag.iso) { $it.Checked = $true } } })
+    $btnAll.Add_Click({ foreach ($it in $lvGames.Items) { if ($it.Tag.iso -or $it.Tag.download) { $it.Checked = $true } } })
+    $rbLocal.Add_CheckedChanged({ & $applySource })
     $btnNone.Add_Click({ foreach ($it in $lvGames.Items) { $it.Checked = $false } })
     $btnRoot.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
@@ -411,7 +470,7 @@ function Show-TrWizard {
     })
     $btnCancel.Add_Click({
         if ($state.page -eq 6) {
-            if ($state.sync -and -not $state.sync.Done -and (Show-TrConfirm -Title '¿Cancelar la instalación?' -Message 'Se deshará la instalación del juego que se está copiando. Los juegos ya terminados quedan instalados.' -Yes 'Cancelar instalación' -No 'Seguir' -Owner $form)) {
+            if ($state.sync -and -not $state.sync.Done -and (Show-TrConfirm -Title '¿Cancelar la instalación?' -Message 'Se deshará la instalación (o la descarga) del juego en curso. Los juegos ya terminados quedan instalados.' -Yes 'Cancelar instalación' -No 'Seguir' -Owner $form)) {
                 $state.sync.Cancel = $true; $state.cancelled = $true; $lblInst.Text = 'Cancelando…'
             }
             return

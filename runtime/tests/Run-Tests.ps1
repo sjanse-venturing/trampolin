@@ -13,6 +13,7 @@ Import-Module (Join-Path $src 'Core\Trampolin.Core.psm1') -Force
 Import-Module (Join-Path $src 'Core\Trampolin.Sync.psm1') -Force
 Import-Module (Join-Path $src 'Core\Trampolin.Steam.psm1') -Force
 Import-Module (Join-Path $src 'Core\Trampolin.Update.psm1') -Force
+Import-Module (Join-Path $src 'Core\Trampolin.Download.psm1') -Force
 Add-Type -AssemblyName System.IO.Compression, System.Web.Extensions
 Import-TrStrings (Join-Path $src 'data\strings.es.json')
 
@@ -713,6 +714,125 @@ Test-Case 'Imagen del disco guardada dentro de un archivo de recursos (DIB en un
     [IO.File]::WriteAllBytes($rsc2, (New-Object byte[] ($pic.offset + 2000)))
     $failed = $false; try { [void](Save-TrArtSource -Id 'KG' -Root $root2) } catch { $failed = $true }
     Assert-True ($failed -and -not (Test-Path (Join-Path $root2 'games\KG\art\picture.bmp'))) 'aceptó un offset sin imagen'
+}
+
+Write-Host 'Descarga de los discos (Internet Archive, mismas reglas que Linux)'
+function New-TestIsoServer {
+    <#
+      Transporte falso para Save-TrIsoDownload: sirve $Data (con Range) y anota los pedidos.
+      $CutAfter: corta la respuesta después de esa cantidad de bytes en los primeros $Cuts pedidos.
+    #>
+    param([byte[]]$Data, [int]$CutAfter = 0, [int]$Cuts = 0, [int]$Status = 0, [switch]$NoRange)
+    $srv = @{ calls = [Collections.ArrayList]::new(); cuts = $Cuts }
+    $srv.transport = {
+        param($Url, $Offset, $Timeout)
+        [void]$srv.calls.Add(@{ url = $Url; offset = $Offset })
+        if ($Status) { return @{ Status = $Status; Stream = $null; Close = {} } }
+        $from = $(if ($NoRange) { 0 } else { [int]$Offset })
+        $len = $Data.Length - $from
+        if ($srv.cuts -gt 0 -and $CutAfter -gt 0) { $srv.cuts--; $len = [Math]::Min($len, $CutAfter) }
+        $ms = New-Object IO.MemoryStream($Data, $from, $len, $false)
+        @{ Status = $(if ($from -gt 0) { 206 } else { 200 }); Stream = $ms; Close = { $ms.Dispose() }.GetNewClosure() }
+    }.GetNewClosure()
+    $srv
+}
+function Use-TestIso {
+    <# Achica el disco de KG en el catálogo a $Data mientras corre $Body. #>
+    param([byte[]]$Data, [scriptblock]$Body)
+    $iso = (Get-TrGame 'KG').iso
+    $old = @{ size = $iso.size; sha1 = $iso.sha1 }
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $iso.size = $Data.Length; $iso.sha1 = ([BitConverter]::ToString($sha.ComputeHash($Data)) -replace '-', '').ToLowerInvariant()
+    try { & $Body } finally { $iso.size = $old.size; $iso.sha1 = $old.sha1 }
+}
+$isoData = New-Object byte[] 700000
+(New-Object Random 7).NextBytes($isoData)
+
+Test-Case 'Cada juego tiene el SHA-1 de su disco y la URL de Internet Archive' {
+    foreach ($g in Get-TrCatalog) { Assert-True ([string]$g.iso.sha1 -match '^[0-9a-f]{40}$') "$($g.id) sin sha1" }
+    Assert-True ((Get-TrIsoDownloadUrl 'FG') -eq 'https://archive.org/download/trampolin_anaya/Trampolin%20-%201%C2%B0%20Ciclo.iso') (Get-TrIsoDownloadUrl 'FG')
+    $env:TRAMPOLIN_DOWNLOAD_URL = 'http://x/y'
+    try { Assert-True ((Get-TrIsoDownloadUrl 'KG') -like 'http://x/y/Trampol%C3%ADn*') (Get-TrIsoDownloadUrl 'KG') } finally { Remove-Item Env:TRAMPOLIN_DOWNLOAD_URL }
+}
+Test-Case 'Descarga, verifica y deja el disco con su nombre' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData
+        $dir = Join-Path $tmp 'dl1'
+        $p = Save-TrIsoDownload -Id 'KG' -Folder $dir -Transport $srv.transport
+        Assert-True ($p -eq (Join-Path $dir (Get-TrGame 'KG').iso.file)) $p
+        Assert-True (Test-TrIsoFile -Id 'KG' -Path $p) 'no verifica'
+        Assert-True (-not (Test-Path "$p.part")) 'quedó el .part'
+        [void](Save-TrIsoDownload -Id 'KG' -Folder $dir -Transport $srv.transport)
+        Assert-True ($srv.calls.Count -eq 1) 'volvió a descargar un disco ya verificado'
+    }
+}
+Test-Case 'Si se corta, reanuda desde donde quedó (Range)' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData -CutAfter 300000 -Cuts 2
+        $p = Save-TrIsoDownload -Id 'KG' -Folder (Join-Path $tmp 'dl2') -Transport $srv.transport
+        Assert-True (Test-TrIsoFile -Id 'KG' -Path $p) 'no verifica'
+        Assert-True (($srv.calls | ForEach-Object { $_.offset }) -join ',' -eq '0,300000,600000') (($srv.calls | ForEach-Object { $_.offset }) -join ',')
+    }
+}
+Test-Case 'Un servidor sin Range vuelve a empezar y el resultado es correcto' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData -CutAfter 300000 -Cuts 1 -NoRange
+        Assert-True (Test-TrIsoFile -Id 'KG' -Path (Save-TrIsoDownload -Id 'KG' -Folder (Join-Path $tmp 'dl3') -Transport $srv.transport)) 'no verifica'
+    }
+}
+Test-Case 'Un disco distinto del original se borra (TR-DSC-002)' {
+    Use-TestIso $isoData {
+        $bad = [byte[]]$isoData.Clone(); $bad[1000] = $bad[1000] -bxor 0xFF
+        $srv = New-TestIsoServer -Data $bad
+        $dir = Join-Path $tmp 'dl4'
+        Assert-Throws { Save-TrIsoDownload -Id 'KG' -Folder $dir -Transport $srv.transport } 'TR-DSC-002'
+        Assert-True (-not (Get-ChildItem -LiteralPath $dir -File)) 'quedó el archivo dañado'
+    }
+}
+Test-Case 'Sin conexión o con error del servidor avisa con TR-DSC-001' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData -Status 503
+        Assert-Throws { Save-TrIsoDownload -Id 'KG' -Folder (Join-Path $tmp 'dl5') -Transport $srv.transport -RetryDelay 0 } 'TR-DSC-001'
+        Assert-True ($srv.calls.Count -eq [int](Get-TrDownloadSettings).retries) "$($srv.calls.Count) intentos"
+    }
+}
+Test-Case 'Cancelar borra lo descargado a medias' {
+    Use-TestIso $isoData {
+        $srv = New-TestIsoServer -Data $isoData
+        $dir = Join-Path $tmp 'dl6'
+        $cancel = @{ Cancel = $false }
+        try { Save-TrIsoDownload -Id 'KG' -Folder $dir -Transport $srv.transport -Cancel $cancel -OnProgress { param($p, $m) $cancel.Cancel = $true }; throw 'no se canceló' }
+        catch { Assert-True ($_.Exception -is [OperationCanceledException]) $_.Exception.Message }
+        Assert-True (-not (Get-ChildItem -LiteralPath $dir -File)) 'quedó el .part'
+    }
+}
+Test-Case 'Espacio: con descarga y copia suma el disco más grande; en modo iso los discos se quedan' {
+    $kg = [long](Get-TrGame 'KG').iso.size; $fg = [long](Get-TrGame 'FG').iso.size
+    $copy = Get-TrRequiredBytes -GameIds 'KG', 'FG' -DataMode copy
+    Assert-True ((Get-TrRequiredBytes -GameIds 'KG', 'FG' -DataMode copy -Download) -eq $copy + $fg) 'copia'
+    Assert-True ((Get-TrRequiredBytes -GameIds 'KG', 'FG' -DataMode iso -Download) -eq $copy) 'iso'
+    Assert-True ((Get-TrRequiredBytes -GameIds 'KG', 'FG' -DataMode iso) -eq $copy - $kg - $fg) 'iso local'
+}
+Test-Case 'Progreso de la descarga: velocidad y tiempo restante (igual que Linux)' {
+    Assert-True ((Format-TrDuration 30) -eq 'menos de 1 min') (Format-TrDuration 30)
+    Assert-True ((Format-TrDuration 125) -eq '3 min') (Format-TrDuration 125)
+    Assert-True ((Format-TrDuration 7500) -eq '2 h 5 min') (Format-TrDuration 7500)
+    Assert-True ((Format-TrDuration 7200) -eq '2 h') (Format-TrDuration 7200)
+    Assert-True ((Format-TrSpeed (220KB)) -eq '220 KB/s') (Format-TrSpeed (220KB))
+    Assert-True ((Format-TrSpeed (1.5MB)) -match '^1[,.]5 MB/s$') (Format-TrSpeed (1.5MB))
+    Assert-True ((Get-TrDownloadStatus -Have 0 -Size 90MB -Speed 0) -eq '0 MB de 90 MB · calculando el tiempo…') (Get-TrDownloadStatus -Have 0 -Size 90MB -Speed 0)
+    $t = Get-TrDownloadStatus -Have 45MB -Size 90MB -Speed (256KB) -ExtraBytes 400MB
+    Assert-True ($t -eq '45 MB de 90 MB · 256 KB/s · faltan unos 3 min (unos 30 min para todos los discos)') $t
+}
+Test-Case 'Remove-TrDownloadedIso solo borra dentro de la carpeta de descargas' {
+    $root = Join-Path $tmp 'dlroot'
+    $dl = Get-TrDownloadFolder $root; New-Item -ItemType Directory -Force -Path $dl | Out-Null
+    $own = Join-Path $root 'mio.iso'; [IO.File]::WriteAllText($own, 'x')
+    $d = Join-Path $dl 'a.iso'; [IO.File]::WriteAllText($d, 'x')
+    Remove-TrDownloadedIso -Root $root -Path $own
+    Remove-TrDownloadedIso -Root $root -Path $d
+    Assert-True (Test-Path $own) 'borró un disco del usuario'
+    Assert-True (-not (Test-Path $dl)) 'no borró la descarga (ni la carpeta vacía)'
 }
 
 if ($IsoFolder) {

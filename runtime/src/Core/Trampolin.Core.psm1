@@ -87,10 +87,11 @@ function Get-TrConfig {
     if (-not $cfg) {
         $cfg = [ordered]@{ installRoot = $null; isoFolder = $null; dataMode = 'copy'; scale = 0; desktopShortcuts = $true }
     }
-    foreach ($k in @('installRoot', 'isoFolder', 'dataMode', 'scale', 'desktopShortcuts', 'steamShortcuts', 'sync', 'newerCopy')) {
+    foreach ($k in @('installRoot', 'isoFolder', 'isoSource', 'dataMode', 'scale', 'desktopShortcuts', 'steamShortcuts', 'sync', 'newerCopy')) {
         if (-not $cfg.Contains($k)) { $cfg[$k] = $null }
     }
     if (-not $cfg.dataMode) { $cfg.dataMode = 'copy' }
+    if ($cfg.isoSource -notin @('download', 'local')) { $cfg.isoSource = 'download' }
     if ($null -eq $cfg.scale) { $cfg.scale = 0 }
     if ($null -eq $cfg.desktopShortcuts) { $cfg.desktopShortcuts = $true }
     if ($null -eq $cfg.steamShortcuts) { $cfg.steamShortcuts = $true }
@@ -291,14 +292,20 @@ function Format-TrSize {
 }
 
 function Get-TrRequiredBytes {
-    <# Espacio necesario aproximado para instalar los juegos indicados. #>
-    param([Parameter(Mandatory)][string[]]$GameIds, [Parameter(Mandatory)][string]$DataMode)
-    $total = 0L
+    <#
+      Espacio necesario aproximado para instalar los juegos indicados. Con -Download los discos se bajan
+      a la carpeta de instalación: en modo 'iso' se quedan ahí; en modo 'copy' se borra cada uno al
+      terminar su juego, así que alcanza con lugar para el más grande.
+    #>
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$GameIds, [Parameter(Mandatory)][string]$DataMode, [switch]$Download)
+    $total = 0L; $largest = 0L
     foreach ($id in $GameIds) {
         $g = Get-TrGame $id
         $total += 15MB
-        if ($DataMode -eq 'copy') { $total += [long]$g.iso.size }
+        if ($DataMode -eq 'copy' -or $Download) { $total += [long]$g.iso.size }
+        $largest = [Math]::Max($largest, [long]$g.iso.size)
     }
+    if ($Download -and $DataMode -eq 'copy') { $total += $largest }
     $total + 50MB
 }
 

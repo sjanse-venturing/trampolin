@@ -9,6 +9,7 @@ import http.server
 import io
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -24,7 +25,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'linux'))
 
-from trampolin import art, core, errors, proton, steam, sync, update  # noqa: E402
+from trampolin import art, core, download, errors, proton, steam, sync, update  # noqa: E402
 from trampolin.errors import TrError  # noqa: E402
 from trampolin.iso import Iso  # noqa: E402
 
@@ -960,6 +961,116 @@ class IsoTests(unittest.TestCase):
             for i in ok:
                 img = art.read_bmp(core.save_art_source(i.game_id, t))
                 self.assertEqual((img.w, img.h), expected[i.game_id], i.game_id)
+
+
+class FakeIsoServer:
+    """Transporte falso para download.download_iso: sirve data (con Range) y anota los pedidos."""
+
+    def __init__(self, data, cut_after=0, cuts=0, status=0, no_range=False):
+        self.data, self.cut_after, self.cuts, self.status, self.no_range = data, cut_after, cuts, status, no_range
+        self.offsets = []
+
+    def __call__(self, url, offset, timeout):
+        self.offsets.append(offset)
+        if self.status:
+            return download.Response(self.status)
+        start = 0 if self.no_range else offset
+        body = self.data[start:]
+        if self.cuts > 0 and self.cut_after:
+            self.cuts -= 1
+            body = body[:self.cut_after]
+        return download.Response(206 if start else 200, io.BytesIO(body))
+
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.data = random.Random(7).randbytes(700000)
+        iso = core.game('KG')['iso']
+        self.old = dict(iso)
+        iso['size'], iso['sha1'] = len(self.data), hashlib.sha1(self.data).hexdigest()
+
+    def tearDown(self):
+        core.game('KG')['iso'].update(self.old)
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def files(self, d):
+        return os.listdir(d) if os.path.isdir(d) else []
+
+    def test_catalog_and_url(self):
+        for g in core.catalog():
+            if g['id'] != 'KG':
+                self.assertRegex(g['iso']['sha1'], '^[0-9a-f]{40}$')
+        self.assertEqual(download.iso_url('FG'), 'https://archive.org/download/trampolin_anaya/Trampolin%20-%201%C2%B0%20Ciclo.iso')
+        with mock.patch.dict(os.environ, {'TRAMPOLIN_DOWNLOAD_URL': 'http://x/y'}):
+            self.assertTrue(download.iso_url('KG').startswith('http://x/y/Trampol%C3%ADn'))
+
+    def test_downloads_and_verifies(self):
+        srv = FakeIsoServer(self.data)
+        p = download.download_iso('KG', self.t, transport=srv)
+        self.assertEqual(p, os.path.join(self.t, core.game('KG')['iso']['file']))
+        self.assertTrue(download.is_valid('KG', p))
+        self.assertEqual(self.files(self.t), [os.path.basename(p)])
+        download.download_iso('KG', self.t, transport=srv)
+        self.assertEqual(len(srv.offsets), 1, 'volvió a descargar un disco ya verificado')
+
+    def test_resumes_with_range(self):
+        srv = FakeIsoServer(self.data, cut_after=300000, cuts=2)
+        self.assertTrue(download.is_valid('KG', download.download_iso('KG', self.t, transport=srv)))
+        self.assertEqual(srv.offsets, [0, 300000, 600000])
+
+    def test_server_without_range_restarts(self):
+        srv = FakeIsoServer(self.data, cut_after=300000, cuts=1, no_range=True)
+        self.assertTrue(download.is_valid('KG', download.download_iso('KG', self.t, transport=srv)))
+
+    def test_corrupt_disc_is_removed(self):
+        bad = bytearray(self.data)
+        bad[1000] ^= 0xFF
+        with self.assertRaises(TrError) as cm:
+            download.download_iso('KG', self.t, transport=FakeIsoServer(bytes(bad)))
+        self.assertEqual(cm.exception.code, 'TR-DSC-002')
+        self.assertEqual(self.files(self.t), [])
+
+    def test_server_error_reports_dsc_001(self):
+        srv = FakeIsoServer(self.data, status=503)
+        with self.assertRaises(TrError) as cm:
+            download.download_iso('KG', self.t, transport=srv, retry_delay=0)
+        self.assertEqual(cm.exception.code, 'TR-DSC-001')
+        self.assertEqual(len(srv.offsets), download.settings()['retries'])
+
+    def test_cancel_removes_partial(self):
+        ev = threading.Event()
+        with self.assertRaises(errors.Cancelled):
+            download.download_iso('KG', self.t, lambda p, t: ev.set(), ev, transport=FakeIsoServer(self.data))
+        self.assertEqual(self.files(self.t), [])
+
+    def test_required_bytes_with_download(self):
+        kg, fg = core.game('KG')['iso']['size'], core.game('FG')['iso']['size']
+        self.assertEqual(core.required_bytes(['KG', 'FG'], True), core.required_bytes(['KG', 'FG']) + max(kg, fg))
+        self.assertEqual(core.required_bytes([], True), core.required_bytes([]))
+
+    def test_status_text(self):
+        self.assertEqual(download.format_duration(30), 'menos de 1 min')
+        self.assertEqual(download.format_duration(125), '3 min')
+        self.assertEqual(download.format_duration(7500), '2 h 5 min')
+        self.assertEqual(download.format_duration(7200), '2 h')
+        self.assertEqual(download.format_speed(220 * 1024), '220 KB/s')
+        self.assertEqual(download.format_speed(1.5 * (1 << 20)), '1,5 MB/s')
+        self.assertEqual(download.status_text(0, 90 << 20, 0), '0 MB de 90 MB · calculando el tiempo…')
+        self.assertEqual(download.status_text(45 << 20, 90 << 20, 256 * 1024, 400 << 20),
+                         '45 MB de 90 MB · 256 KB/s · faltan unos 3 min (unos 30 min para todos los discos)')
+
+    def test_remove_only_inside_download_folder(self):
+        root = os.path.join(self.t, 'inst')
+        folder = download.download_folder(root)
+        os.makedirs(folder)
+        own, d = os.path.join(root, 'mio.iso'), os.path.join(folder, 'a.iso')
+        write(own, 'x')
+        write(d, 'x')
+        download.remove_downloaded(root, own)
+        download.remove_downloaded(root, d)
+        self.assertTrue(os.path.exists(own))
+        self.assertFalse(os.path.exists(folder))
 
 
 if __name__ == '__main__':
